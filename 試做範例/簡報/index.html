@@ -1,0 +1,1291 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F3EC">
+<title>用 AI 整理會議紀錄</title>
+<style>
+  :root{
+    /* ═════ 配色：想換顏色只改這一塊。*-rgb 是同一個顏色的「R G B」三個數字，要跟色碼一致 ═════ */
+    --bg:#F6F3EC;      --bg-rgb:246 243 236;      /* 底色 */
+    --bg-2:#EEEAE0;                               /* 目錄面板的底色 */
+    --panel:#FFFFFF;   --panel-rgb:255 255 255;   /* 卡片、框的底色 */
+    --panel-2:#F1EDE4;                            /* 按鍵、選項的底色 */
+    --ink:#1F2A37; --ink-2:#4B5868; --ink-3:#7B8794;   /* 主要文字、次要文字、最淡的文字 */
+    --ink-rgb:40 60 85;                           /* 細線與陰影用的顏色 */
+    --accent:#0F7B86;  --accent-rgb:15 123 134;   /* 主色 */
+    --accent2:#C2620F; --accent2-rgb:194 98 15;   /* 副色：強調、提醒、結果 */
+    --on-accent:#FFFFFF;                          /* 壓在主色上的字 */
+    --code:#FFFFFF; --code-ink:#1F2A37;           /* 提示詞框的底色與文字 */
+    --warn:#D64545; --warn-soft:#FDECEC; --warn-ink:#C53030;   /* 圖解裡的叉叉與警告 */
+    --shadow:0 10px 28px rgb(var(--ink-rgb)/.10),inset 0 1px 0 rgb(var(--panel-rgb)/.7);
+
+    --line:rgb(var(--ink-rgb)/.14); --line-2:rgb(var(--ink-rgb)/.28);
+    --accent-soft:rgb(var(--accent-rgb)/.10); --glow:rgb(var(--accent-rgb)/.22);
+    --accent2-soft:rgb(var(--accent2-rgb)/.10);
+
+    /* ═════ 字級與間距：會跟著視窗寬度縮放。字放不下就拆頁，不要來這裡縮字 ═════ */
+    --r:6px;
+    --fs-h1:clamp(44px,6vw,96px);
+    --fs-h2:clamp(28px,3.2vw,52px);
+    --fs-h3:clamp(20px,1.95vw,32px);
+    --fs-body:clamp(17px,1.72vw,28px);
+    --fs-small:clamp(15px,1.3vw,21px);
+    --fs-label:clamp(12px,.95vw,15px);
+    --gap:clamp(14px,2vw,34px);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;background:var(--bg)}
+  html,body{margin:0}
+  body{background:
+      radial-gradient(1100px 620px at 88% -8%,rgb(var(--accent-rgb)/.11),transparent 62%),
+      radial-gradient(900px 520px at -8% 108%,rgb(var(--accent2-rgb)/.06),transparent 60%),
+      var(--bg);
+    background-attachment:fixed;color:var(--ink);
+    font-family:"Noto Sans TC","Microsoft JhengHei","PingFang TC",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;overflow-x:hidden;line-height:1.55}
+  /* 細格線底紋 */
+  body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:
+      linear-gradient(rgb(var(--ink-rgb)/.055) 1px,transparent 1px) 0 0/56px 56px,
+      linear-gradient(90deg,rgb(var(--ink-rgb)/.055) 1px,transparent 1px) 0 0/56px 56px;
+    -webkit-mask-image:radial-gradient(ellipse 80% 70% at 50% 45%,#000 35%,transparent 85%);
+            mask-image:radial-gradient(ellipse 80% 70% at 50% 45%,#000 35%,transparent 85%)}
+  button{font:inherit;color:inherit}
+  h1,h2,h3{margin:0;font-weight:900;letter-spacing:-.01em}
+  p{margin:0}
+
+  /* ═════ 基本（閱讀模式）：每頁一段，往下捲 ═════ */
+  .deck{position:relative;z-index:1}
+  .slide{position:relative;padding:88px 22px 56px;border-bottom:1px solid var(--line);scroll-margin-top:56px}
+  .slide.chapter{background:linear-gradient(120deg,rgb(var(--accent-rgb)/.07),rgb(var(--panel-rgb)/.55) 45%,rgb(var(--panel-rgb)/.2))}
+  .wrap{width:min(1320px,100%);margin:0 auto;position:relative;z-index:1}
+  .slide .notes{display:none}
+
+  /* ═════ 逐頁模式 ═════ */
+  body.deck-mode{overflow:hidden;height:100vh;height:100dvh}
+  .deck-mode .deck{width:100vw;height:100vh;height:100dvh}
+  .deck-mode .slide{position:absolute;inset:0;display:none;border:0;flex-direction:column;justify-content:center;
+    padding:clamp(48px,8vh,96px) clamp(28px,7vw,120px) clamp(84px,12vh,120px);overflow:auto}
+  .deck-mode .slide.active{display:flex;animation:enter .42s cubic-bezier(.2,.7,.2,1)}
+  @keyframes enter{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  .deck-mode .fragment{opacity:0;transform:translateY(12px);transition:opacity .32s ease,transform .32s ease}
+  .deck-mode .fragment.visible{opacity:1;transform:none}
+
+  /* 每頁右下角淡淡的段號 */
+  .slide[data-ch]::after{content:attr(data-ch);position:absolute;right:4vw;bottom:0;z-index:0;pointer-events:none;
+    height:1em;overflow:hidden;font-size:clamp(90px,15vw,240px);font-weight:900;line-height:1;letter-spacing:-.04em;
+    color:transparent;-webkit-text-stroke:1px rgb(var(--accent-rgb)/.16)}
+
+  /* ═════ 字 ═════ */
+  .kicker{display:flex;align-items:center;gap:.8em;margin:0 0 1em;font-size:var(--fs-label);font-weight:900;
+    letter-spacing:.14em;color:var(--accent)}
+  .kicker::before{content:"";width:28px;height:2px;background:linear-gradient(90deg,var(--accent),rgb(var(--accent-rgb)/.15));box-shadow:0 0 10px var(--glow)}
+  h1{font-size:var(--fs-h1);line-height:1.08;letter-spacing:-.03em}
+  h2{font-size:var(--fs-h2);line-height:1.22;margin-bottom:.9em;max-width:22em}
+  h3{font-size:var(--fs-h3);line-height:1.3}
+  .lead{font-size:var(--fs-body);color:var(--ink-2);max-width:32em}
+  .foot{margin-top:1.4em;font-size:var(--fs-small);color:var(--ink-2);display:flex;gap:.7em;align-items:baseline}
+  .foot::before{content:"";flex:none;width:14px;height:2px;background:var(--accent2);transform:translateY(-.3em)}
+  b,strong{font-weight:800}
+  .hl{color:var(--accent);font-weight:900;text-shadow:0 0 22px rgb(var(--accent-rgb)/.35)}
+
+  /* 一句話頁 */
+  .statement h2{font-size:clamp(34px,4.4vw,72px);line-height:1.25;max-width:15em;margin-bottom:.6em}
+  .statement .lead{max-width:30em}
+
+  /* ═════ 封面 ═════ */
+  .cover .wrap{display:flex;flex-direction:column;gap:2.4em}
+  .cover h1{max-width:9em}
+  .cover-rule{height:2px;width:min(560px,70%);background:linear-gradient(90deg,var(--accent),rgb(var(--accent-rgb)/0));box-shadow:0 0 14px var(--glow)}
+  .cover-meta{display:flex;flex-wrap:wrap;gap:.6em 2.2em;font-size:var(--fs-small);color:var(--ink-2)}
+  .cover-meta span b{color:var(--accent)}
+  .deck-mode .slide.active .cover-rule{animation:grow .8s .15s cubic-bezier(.2,.7,.2,1) both}
+  @keyframes grow{from{transform:scaleX(0);transform-origin:left}to{transform:scaleX(1);transform-origin:left}}
+
+  /* ═════ 段落開頭頁 ═════ */
+  .chapter .wrap{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:clamp(24px,5vw,90px)}
+  .chapter-no{font-size:clamp(110px,19vw,300px);font-weight:900;line-height:.8;letter-spacing:-.05em;
+    color:transparent;-webkit-text-stroke:2px var(--accent);filter:drop-shadow(0 0 18px rgb(var(--accent-rgb)/.35))}
+  .chapter h2{font-size:clamp(36px,4.8vw,78px);margin-bottom:.35em}
+  .chapter-list{display:flex;flex-wrap:wrap;gap:.55em .6em;padding:0;margin:1.5em 0 0}
+  .chapter-list li{list-style:none;padding:.4em 1.05em;border:1px solid var(--line-2);border-radius:999px;background:rgb(var(--panel-rgb)/.9);
+    font-size:var(--fs-small);font-weight:700;color:var(--ink)}
+  .chapter-list li::before{content:"";display:inline-block;width:.42em;height:.42em;margin-right:.6em;border-radius:50%;
+    background:var(--accent);box-shadow:0 0 8px var(--glow);transform:translateY(-.12em)}
+  .deck-mode .slide.active .chapter-no{animation:numIn .7s cubic-bezier(.2,.7,.2,1) both}
+  .deck-mode .slide.active .chapter-list li{animation:enter .45s cubic-bezier(.2,.7,.2,1) both}
+  .deck-mode .slide.active .chapter-list li:nth-child(2){animation-delay:.06s}
+  .deck-mode .slide.active .chapter-list li:nth-child(3){animation-delay:.12s}
+  .deck-mode .slide.active .chapter-list li:nth-child(4){animation-delay:.18s}
+  .deck-mode .slide.active .chapter-list li:nth-child(5){animation-delay:.24s}
+  @keyframes numIn{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:none}}
+
+  /* ═════ 科技框：細邊線＋左上、右下亮角＋頂邊短光條 ═════ */
+  .card,.flow li,.vs-col,.tree,.shot.has-img{
+    --edge:var(--accent);
+    border:1px solid var(--line);border-radius:var(--r);
+    background:
+      linear-gradient(var(--edge),var(--edge)) left top/20px 2px no-repeat,
+      linear-gradient(var(--edge),var(--edge)) left top/2px 20px no-repeat,
+      linear-gradient(var(--edge),var(--edge)) right bottom/20px 2px no-repeat,
+      linear-gradient(var(--edge),var(--edge)) right bottom/2px 20px no-repeat,
+      linear-gradient(90deg,transparent,var(--edge),transparent) 34px 0/90px 1px no-repeat,
+      linear-gradient(160deg,rgb(var(--accent-rgb)/.075),rgb(var(--panel-rgb)/0) 46%),
+      var(--panel);
+    box-shadow:var(--shadow)}
+
+  /* ═════ 圖解（畫法看 references/diagrams.md） ═════ */
+  .dia{display:block;width:100%;max-width:1120px;height:auto;margin:0 auto;font-family:inherit;overflow:visible}
+  .dia .bx{fill:var(--panel);stroke:var(--line-2);stroke-width:1.5}
+  .dia .bx.ac{stroke:var(--accent);stroke-width:2}
+  .dia .t{fill:var(--ink);font-weight:900}
+  .dia .s{fill:var(--ink-2);font-weight:600}
+  .dia .m{fill:var(--ink-3);font-weight:600}
+  .dia .ac-t{fill:var(--accent);font-weight:900}
+  .dia .am{fill:var(--accent2);font-weight:900}
+  .dia .ln{fill:none;stroke:var(--accent);stroke-width:3}
+  .dia .bub{fill:rgb(var(--ink-rgb)/.16)}
+  .dia .bub.me{fill:rgb(var(--accent-rgb)/.42)}
+  .dia .bub.b2{fill:rgb(var(--accent2-rgb)/.38)}
+  .dia .bub.b3{fill:rgba(140,90,190,.38)}
+  .dia .bx.am{fill:var(--panel);stroke:var(--accent2);stroke-width:2}
+  .dia .ln.am{stroke:var(--accent2)}
+  .dia .ln.dash{stroke-dasharray:8 6}
+  .dia .fill-ac{fill:var(--accent)}
+  .dia .fill-ac-soft{fill:var(--accent-soft)}
+  .dia .fill-am{fill:var(--accent2)}
+  .dia .fill-am-soft{fill:var(--accent2-soft)}
+  .dia .axis{stroke:var(--line-2);stroke-width:2;fill:none}
+  .dia .guide{stroke:var(--ink-3);stroke-width:2;stroke-dasharray:6 6;fill:none}
+  /* ═════ 圖解的動態 ═════ */
+  .dia .draw{stroke-dasharray:100;stroke-dashoffset:0}
+  .deck-mode .fragment.visible .draw{animation:draw .7s ease both}
+  @keyframes draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+  .dia .it,.dia .ring,.dia .pop{transform-box:fill-box;transform-origin:center}
+  .deck-mode .fragment.visible .it{animation:enter .45s ease both}
+  .deck-mode .fragment.visible .it.d1{animation-delay:.3s}
+  .deck-mode .fragment.visible .it.d2{animation-delay:.45s}
+  .deck-mode .fragment.visible .it.d3{animation-delay:.6s}
+  .deck-mode .fragment.visible .it.d4{animation-delay:.75s}
+  .deck-mode .fragment.visible .it.d5{animation-delay:.9s}
+  .dia .ring{fill:none;stroke:var(--accent2);stroke-width:3}
+  .deck-mode .fragment.visible .ring{animation:ringIn .5s ease both,ringPulse 2.4s 1s ease-in-out infinite}
+  @keyframes ringIn{from{opacity:0;transform:scale(1.35)}to{opacity:1;transform:none}}
+  @keyframes ringPulse{50%{opacity:.35}}
+  .deck-mode .fragment.visible .pop{animation:pop .45s .6s cubic-bezier(.2,1.6,.4,1) both}
+  @keyframes pop{from{opacity:0;transform:scale(0)}to{opacity:1;transform:none}}
+  .dia .brick{fill:rgb(var(--accent2-rgb)/.14);stroke:rgb(var(--accent2-rgb)/.55);stroke-width:1.5}
+  .deck-mode .slide.active .wall{animation:wallGlow 2.6s ease-in-out infinite}
+  @keyframes wallGlow{50%{filter:drop-shadow(0 0 10px rgb(var(--accent2-rgb)/.6))}}
+  .dia .ghost{fill:none;stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:6 6}
+  .dia .x-bg{fill:var(--warn-soft);stroke:var(--warn);stroke-width:2}
+  .dia .x{fill:none;stroke:var(--warn);stroke-width:4;stroke-linecap:round}
+  .dia .red-t{fill:var(--warn-ink);font-weight:900}
+  .dia .warn{fill:var(--warn-soft);stroke:var(--warn);stroke-width:2.5;stroke-linejoin:round}
+  .dia .step-t{fill:var(--on-accent);font-weight:900}
+  .dia .red-ln{fill:none;stroke:var(--warn);stroke-width:3;stroke-linecap:round}
+  .duo{display:grid;grid-template-columns:1.1fr 1fr;gap:var(--gap);align-items:center}
+  .bars{display:grid;gap:.5em;max-width:1120px}
+  .bar-g{font-size:var(--fs-label);font-weight:900;letter-spacing:.12em;color:var(--accent);margin:.5em 0 .1em}
+  .bar-row{display:grid;grid-template-columns:230px 1fr;align-items:center;gap:1em}
+  .bar-row>span{font-size:var(--fs-body);font-weight:800}
+  .bar-row>span small{display:block;font-size:var(--fs-small);font-weight:600;color:var(--ink-3)}
+  .bar{display:flex;gap:3px;height:2.1em;width:calc(var(--tot)/12*100%)}
+  .bar.hi{height:3.2em}
+  .bar-legend{font-size:var(--fs-small);color:var(--ink-3);margin:-.4em 0 .5em}
+  .bar i{flex:var(--w);min-width:0;display:grid;place-items:center;overflow:hidden;white-space:nowrap;font-style:normal;font-size:var(--fs-small);font-weight:800;border-radius:3px}
+  .bar .think{background:rgb(var(--accent-rgb)/.2);color:var(--ink);border:1px solid rgb(var(--accent-rgb)/.55)}
+  .bar .ans{background:var(--accent);color:var(--on-accent)}
+  .bar .waste{background:rgb(var(--accent2-rgb)/.18);color:var(--accent2);border:1px dashed rgb(var(--accent2-rgb)/.75)}
+
+  /* ═════ 名詞清單 ═════ */
+  .terms{display:grid;grid-template-columns:max-content 1fr;column-gap:2.4em;margin:0;border-top:2px solid var(--accent);max-width:1100px;
+    box-shadow:0 -6px 16px -12px var(--glow)}
+  .terms dt,.terms dd{margin:0;padding:.55em 0;border-bottom:1px solid var(--line);font-size:var(--fs-body)}
+  .terms dt{font-weight:800;color:var(--accent)}
+  .terms dd{color:var(--ink-2)}
+  .deck-mode .terms.dense dt,.deck-mode .terms.dense dd{padding-top:.4em;padding-bottom:.4em}
+
+  /* ═════ 卡片 ═════ */
+  .cards{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:var(--gap)}
+  .card{padding:1.3em 1.4em}
+  .card .k{display:block;margin-bottom:.7em;font-size:var(--fs-label);font-weight:900;letter-spacing:.12em;color:var(--accent)}
+  .card h3{margin-bottom:.45em}
+  .card p{font-size:var(--fs-small);color:var(--ink-2)}
+  .card a.go,.flow a.go,.tbl a.go{display:inline-block;margin-top:.7em;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:clamp(13px,1vw,16px);color:var(--accent);text-decoration:none;border-bottom:1px solid rgb(var(--accent-rgb)/.4);word-break:break-all}
+  .tbl a.go{margin-top:0}
+  .card a.go:hover,.flow a.go:hover,.tbl a.go:hover{border-bottom-color:var(--accent);text-shadow:0 0 12px var(--glow)}
+
+  /* ═════ 對照 ═════ */
+  .vs{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
+  .vs-col{--edge:var(--ink-3);border-top:2px solid var(--edge);padding:1.2em 1.4em 1.4em}
+  .vs-col.good{--edge:var(--accent)}
+  .vs-col.bad{--edge:var(--accent2)}
+  .vs-col .tagline{font-size:var(--fs-label);font-weight:900;letter-spacing:.12em;margin-bottom:.5em;color:var(--edge)}
+  .vs-col h3{margin-bottom:.5em}
+  .vs-col p,.vs-col li{font-size:var(--fs-body);color:var(--ink-2)}
+  .vs-col ul{margin:0;padding-left:1.1em}
+  .vs-col li::marker{color:var(--edge)}
+  .vs-col li+li{margin-top:.25em}
+
+  /* 對照表：列對齊 */
+  .matrix{width:100%;max-width:1180px;border-collapse:collapse;font-size:var(--fs-body)}
+  .matrix th,.matrix td{text-align:left;vertical-align:top;padding:.6em .9em .6em 0;border-bottom:1px solid var(--line)}
+  .matrix thead th{font-size:var(--fs-h3);border-bottom:2px solid var(--accent);padding-bottom:.45em}
+  .matrix tbody th{font-size:var(--fs-small);color:var(--ink-3);font-weight:800;white-space:nowrap;width:1%;padding-right:2em}
+  .matrix td{color:var(--ink-2)}
+  .matrix .em{color:var(--ink);font-weight:800}
+
+  /* 一般表格 */
+  .tbl{width:100%;max-width:1100px;border-collapse:collapse;font-size:var(--fs-body)}
+  .tbl th,.tbl td{text-align:left;padding:.5em 1.2em .5em 0;border-bottom:1px solid var(--line);vertical-align:top}
+  .tbl thead th{font-size:var(--fs-small);color:var(--accent);border-bottom:2px solid var(--accent)}
+  .tbl td:first-child{font-weight:800;white-space:nowrap}
+  .tbl td{color:var(--ink-2)}
+  .tbl td:first-child{color:var(--ink)}
+  .tbl td.now{color:var(--accent2);font-weight:800}
+  .deck-mode .tbl.dense td{padding-top:.38em;padding-bottom:.38em}
+
+  /* ═════ 步驟流程 ═════ */
+  .flow{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));gap:var(--gap);padding:0;margin:0;counter-reset:f}
+  .flow li{list-style:none;position:relative;padding:1.1em 1.2em 1.3em}
+  .flow li::before{counter-increment:f;content:counter(f,decimal-leading-zero);display:block;margin-bottom:.45em;
+    font-size:clamp(26px,2.6vw,44px);font-weight:900;line-height:1;color:var(--accent);text-shadow:0 0 18px rgb(var(--accent-rgb)/.4)}
+  .flow li:not(:last-child)::after{content:"";position:absolute;top:50%;left:calc(100% + 1px);width:calc(var(--gap) - 2px);height:2px;
+    background:linear-gradient(90deg,var(--accent),rgb(var(--accent-rgb)/.25));box-shadow:0 0 8px var(--glow)}
+  .flow b{display:block;font-size:var(--fs-body);line-height:1.4}
+  .flow span{display:block;margin-top:.35em;font-size:var(--fs-small);color:var(--ink-2)}
+  .flow.big li{text-align:left;padding:1.4em 1.4em 1.6em}
+  .flow.big b{font-size:clamp(26px,3vw,48px)}
+
+  /* ═════ 提示詞 ═════ */
+  .prompt-label{font-size:var(--fs-label);font-weight:900;letter-spacing:.12em;color:var(--ink-3);margin:0 0 .5em}
+  .prompt{--edge:var(--accent);position:relative;color:var(--code-ink);border:1px solid var(--line-2);border-left:3px solid var(--accent);border-radius:var(--r);
+    background:
+      linear-gradient(var(--edge),var(--edge)) right bottom/20px 2px no-repeat,
+      linear-gradient(var(--edge),var(--edge)) right bottom/2px 20px no-repeat,
+      linear-gradient(90deg,rgb(var(--accent-rgb)/.08),transparent 40%),
+      var(--code);
+    padding:1.05em 7.2em 1.05em 1.35em;max-width:1180px;
+    box-shadow:0 0 0 1px rgb(var(--accent-rgb)/.05),0 0 34px rgb(var(--accent-rgb)/.09),0 18px 40px rgb(var(--ink-rgb)/.12)}
+  .prompt-text{display:block;white-space:pre-wrap;word-break:break-word;font-size:clamp(18px,1.8vw,30px);line-height:1.6;font-weight:600}
+  .prompt.long .prompt-text{font-size:clamp(15px,1.42vw,23px)}
+  .prompt.xlong .prompt-text{font-size:clamp(14px,1.25vw,20px);line-height:1.55}
+  .title-row{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap;margin-bottom:.9em}
+  .title-row h2{margin-bottom:0}
+  .prompt.copy-all{display:flex;align-items:center;gap:.8em;margin:0;padding:.45em .5em .45em 1em;flex:none}
+  .prompt.copy-all .copy{position:static}
+  .copy-label{font-size:var(--fs-small);font-weight:800;color:var(--ink-2);white-space:nowrap}
+  .sr-copy{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:pre}
+  .copy{position:absolute;top:.7em;right:.7em;min-width:76px;min-height:44px;padding:0 1em;border:0;border-radius:var(--r);
+    background:var(--accent);color:var(--on-accent);font-weight:800;font-size:15px;cursor:pointer;transition:transform .15s,background .15s,box-shadow .15s;
+    box-shadow:0 0 16px rgb(var(--accent-rgb)/.35)}
+  .copy:hover{transform:translateY(-2px);box-shadow:0 0 22px rgb(var(--accent-rgb)/.55)}
+  .copy:focus-visible{outline:3px solid var(--code-ink);outline-offset:2px}
+  .copy.done{background:var(--accent2);box-shadow:0 0 16px rgb(var(--accent2-rgb)/.4)}
+
+  /* 檢查點 */
+  .checks{display:flex;flex-wrap:wrap;gap:.6em .8em;padding:0;margin:1.2em 0 0}
+  .checks li{list-style:none;padding:.5em 1.05em;border-radius:var(--r);border:1px solid rgb(var(--accent2-rgb)/.35);background:var(--accent2-soft);color:var(--accent2);font-weight:800;font-size:var(--fs-small)}
+  .checks li::before{content:"☐ "}
+
+  /* 標籤 */
+  .chips{display:flex;flex-wrap:wrap;gap:.65em .75em;padding:0;margin:0;max-width:1080px}
+  .chips li{list-style:none;padding:.45em 1.15em;border-radius:999px;border:1.5px solid var(--accent2);background:var(--accent2-soft);color:var(--accent2);font-weight:800;font-size:var(--fs-body)}
+
+  /* 設定開關 */
+  .settings{list-style:none;margin:0;padding:0;max-width:1080px;border-top:2px solid var(--accent)}
+  .settings li{display:flex;align-items:center;justify-content:space-between;gap:1.5em;padding:.75em 0;border-bottom:1px solid var(--line)}
+  .settings b{display:block;font-size:var(--fs-body)}
+  .settings span.why{display:block;font-size:var(--fs-small);color:var(--ink-2)}
+  .switch{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:4.6em;padding:.3em 1em;border-radius:999px;font-weight:900;font-size:var(--fs-small);white-space:nowrap}
+  .switch.on{background:var(--accent);color:var(--on-accent)}
+  .switch.off{background:var(--accent2);color:var(--on-accent)}
+  .switch.def{border:1.5px solid var(--accent);color:var(--accent)}
+  kbd{display:inline-block;padding:.05em .45em;border:1.5px solid var(--ink-3);border-bottom-width:3px;border-radius:7px;background:var(--panel-2);font-family:inherit;font-weight:800;font-size:.85em;color:var(--ink-2)}
+
+  /* ═════ 檔案樹、說明框 ═════ */
+  .tree{margin:0;padding:1.2em 1.5em;
+    font-family:Consolas,"Cascadia Mono","Microsoft JhengHei",monospace;font-size:clamp(15px,1.45vw,24px);line-height:1.85;white-space:pre;overflow-x:auto}
+  .tree .hl{color:var(--accent)}
+  .tree .c{color:var(--accent2);font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif}
+  .split{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,4vw,64px);align-items:center}
+  .callouts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1.1em}
+  .callouts li{--edge:var(--accent);padding:.9em 1.1em;border-radius:var(--r);border:1px solid var(--line);border-left:3px solid var(--edge);
+    background:linear-gradient(90deg,rgb(var(--accent-rgb)/.09),transparent 55%),var(--panel);box-shadow:var(--shadow),-8px 0 18px -14px var(--edge)}
+  .callouts li.b{--edge:var(--accent2);background:linear-gradient(90deg,rgb(var(--accent2-rgb)/.08),transparent 55%),var(--panel)}
+  .callouts b{display:block;font-size:var(--fs-body)}
+  .callouts span{display:block;color:var(--ink-2);font-size:var(--fs-small);margin-top:.2em}
+  .cap{margin-top:.7em;font-size:var(--fs-label);color:var(--ink-3)}
+
+  /* ═════ 上課前：QR ═════ */
+  .qr{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:clamp(24px,5vw,80px)}
+  .qr img{display:block;width:min(46vh,380px);height:auto;padding:12px;border-radius:14px;background:#fff;image-rendering:pixelated;
+    box-shadow:0 0 0 1px var(--line-2),0 0 44px rgb(var(--accent-rgb)/.22),0 18px 40px rgb(var(--ink-rgb)/.12)}
+  .qr .callouts{max-width:640px}
+  @media (max-width:820px){ .qr{grid-template-columns:1fr} .qr img{margin:0 auto;width:min(70vw,320px)} }
+
+  /* ═════ 截圖位置（把圖放進 img/ 同名檔案就會自動顯示） ═════ */
+  .shot{margin:0 auto;height:clamp(220px,52vh,520px);aspect-ratio:16/10;max-width:100%;display:grid;place-items:center;overflow:hidden;
+    border:1.5px dashed rgb(var(--accent-rgb)/.55);border-radius:var(--r);background:var(--accent-soft);text-align:center}
+  .shot figcaption{display:grid;gap:.35em;padding:1em}
+  .shot figcaption b{font-size:var(--fs-label);letter-spacing:.14em;color:var(--accent)}
+  .shot figcaption span{font-size:var(--fs-body);font-weight:800;color:var(--ink)}
+  .shot figcaption code{font-size:var(--fs-label);color:var(--ink-3);font-family:Consolas,"Cascadia Mono","Microsoft JhengHei",monospace}
+  .shot.has-img{display:block;width:fit-content;max-width:100%;height:auto;aspect-ratio:auto;padding:8px}
+  .shot.has-img img{display:block;width:auto;height:auto;max-width:100%;max-height:clamp(220px,60vh,560px);border-radius:3px}
+  .shot.has-img figcaption{display:none}
+  .shot.wide.has-img img{width:min(900px,88vw)}
+  .shot.short.has-img img{max-height:clamp(200px,52vh,480px)}
+  .shots{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:var(--gap)}
+  .shots .shot:not(.has-img){width:min(100%,460px);height:clamp(200px,44vh,440px);aspect-ratio:auto}
+
+
+
+  /* ═════ 頁籤 ═════ */
+  .tabs [role=tablist]{display:flex;flex-wrap:wrap;gap:.5em;margin-bottom:1em}
+  .tabs [role=tab]{min-height:44px;padding:.4em 1.3em;border:1.5px solid var(--line-2);border-radius:999px;background:var(--panel);font-weight:800;font-size:var(--fs-small);cursor:pointer}
+  .tabs [role=tab][aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .tabs [role=tab]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .tabs [role=tabpanel]{animation:enter .3s ease}
+
+  /* ═════ 控制列 ═════ */
+  .progress{position:fixed;left:0;right:0;top:0;height:3px;z-index:40;background:rgb(var(--ink-rgb)/.12)}
+  .progress-bar{width:0;height:100%;background:linear-gradient(90deg,rgb(var(--accent-rgb)/.5),var(--accent));box-shadow:0 0 10px var(--glow);transition:width .3s ease}
+  .controls{display:none;position:fixed;left:18px;right:18px;bottom:max(14px,env(safe-area-inset-bottom));z-index:30;
+    align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
+  .deck-mode .controls{display:flex}
+  .control-group{display:flex;align-items:center;gap:8px;pointer-events:auto}
+  .nav-btn,.tool-btn{min-width:44px;height:44px;padding:0 .9em;display:inline-grid;place-items:center;white-space:nowrap;border:1px solid var(--line-2);border-radius:999px;
+    background:rgb(var(--panel-rgb)/.92);color:var(--ink);font-weight:800;font-size:14px;cursor:pointer;backdrop-filter:blur(8px)}
+  .nav-btn{width:44px;padding:0;font-size:18px}
+  .nav-btn:hover,.tool-btn:hover{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+  .nav-btn:focus-visible,.tool-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .tool-btn[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+  .counter,.section-name{padding:.55em .95em;border:1px solid var(--line-2);border-radius:999px;background:rgb(var(--panel-rgb)/.92);font-size:13px;font-weight:700;color:var(--ink-2)}
+  .counter{font-variant-numeric:tabular-nums}
+  .section-name{max-width:34vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+  .readbar{position:sticky;top:0;z-index:35;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:8px max(14px,env(safe-area-inset-left)) 8px max(14px,env(safe-area-inset-right));padding-top:max(10px,env(safe-area-inset-top));
+    background:rgb(var(--bg-rgb)/.92);border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}
+  .readbar .title{min-width:0;font-weight:900;font-size:15px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .readbar .control-group{flex:none}
+  @media (max-width:380px){ .readbar .tool-btn{padding:0 .7em} .readbar .title{font-size:14px} }
+  .deck-mode .readbar{display:none}
+
+  .notes-panel{position:fixed;left:18px;bottom:76px;z-index:31;width:min(660px,calc(100vw - 36px));max-height:42vh;overflow:auto;
+    padding:1em 1.2em;border-radius:var(--r);background:rgb(var(--panel-rgb)/.98);border:1px solid var(--line-2);color:var(--ink);font-size:16px;line-height:1.7;box-shadow:0 18px 40px rgb(var(--ink-rgb)/.18)}
+  .notes-panel[hidden]{display:none}
+
+  .toc{position:fixed;top:0;right:0;bottom:0;z-index:50;width:min(380px,100vw);padding:22px 20px;background:var(--bg-2);border-left:1px solid var(--line-2);
+    box-shadow:-20px 0 50px rgb(var(--ink-rgb)/.18);overflow:auto;animation:tocIn .25s ease}
+  .toc[hidden]{display:none}
+  @keyframes tocIn{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+  .toc-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .toc-title{font-size:20px}
+  .toc-list{list-style:none;margin:0;padding:0}
+  .toc-list button{width:100%;min-height:48px;padding:.6em .8em;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-size:16px;font-weight:700;cursor:pointer}
+  .toc-list button:hover{background:rgb(var(--accent-rgb)/.08)}
+  .toc-list button[aria-current=true]{color:var(--accent)}
+  .toc-list button:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+
+  .toast{position:fixed;left:50%;top:18px;z-index:60;transform:translate(-50%,-20px);padding:.6em 1.2em;border-radius:999px;background:var(--accent);color:var(--on-accent);
+    font-size:14px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* ═════ 窄螢幕 ═════ */
+  @media (max-width:820px){
+    .cards,.vs,.flow,.split,.duo{grid-template-columns:1fr}
+    .bar-row{grid-template-columns:1fr;gap:.3em}
+    .flow li:not(:last-child)::after{display:none}
+    .chapter .wrap{grid-template-columns:1fr;gap:12px}
+    .chapter-no{font-size:96px}
+    .shots{grid-template-columns:1fr}
+    .shot:not(.has-img),.shots .shot:not(.has-img){width:100%;height:auto;aspect-ratio:16/10}
+    .shot.has-img{width:100%}
+    .shot.has-img img{width:100%;max-height:none}
+    .terms{grid-template-columns:1fr}
+    .terms dt{border-bottom:0;padding-bottom:0}
+    .terms dd{padding-top:.1em}
+    .prompt{padding:3.9em 1.1em 1.1em}
+    .settings li{align-items:flex-start}
+    .section-name{display:none}
+    .deck-mode .slide{padding:64px 18px 96px;justify-content:flex-start}
+    .slide[data-ch]::after{font-size:96px}
+  }
+  @media (max-width:560px){
+    .matrix thead{display:none}
+    .matrix,.matrix tbody,.matrix tr,.matrix th,.matrix td{display:block;width:auto}
+    .matrix tr{padding:.5em 0;border-bottom:2px solid var(--accent)}
+    .matrix tbody th{border:0;padding:.2em 0;white-space:normal;width:auto}
+    .matrix td{border:0;padding:.2em 0}
+    .matrix td::before{content:attr(data-label)"｜";font-weight:800;color:var(--ink)}
+    .tbl td:first-child{white-space:normal}
+    .controls .tool-btn.fs-toggle{display:none}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    .deck-mode .fragment{transform:none}
+  }
+
+  /* ═════ 提問卡、其他 ═════ */
+  .dia .pill{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.5}
+  .dia .pill.on{fill:var(--accent);stroke:var(--accent)}
+  .dia .on-t{fill:var(--on-accent);font-weight:900}
+  .hands{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+  .hand{--edge:var(--accent);padding:1.2em 1.3em 1.4em;border:1px solid var(--line);border-top:3px solid var(--edge);border-radius:var(--r);background:var(--panel);box-shadow:var(--shadow)}
+  .hand .q{display:block;font-size:var(--fs-label);font-weight:900;letter-spacing:.12em;color:var(--edge);margin-bottom:.6em}
+  .hand b{display:block;font-size:var(--fs-h3);line-height:1.35}
+  .hand b em{font-style:normal;color:var(--edge)}
+  @media (max-width:820px){ .hands{grid-template-columns:1fr} }
+  .checks.same li{border-color:rgb(var(--accent-rgb)/.35);background:var(--accent-soft);color:var(--accent)}
+  .checks.same li::before{content:"＝ "}
+
+  /* ═════ 選項（點了之後提示詞跟著換） ═════ */
+  .picker{display:grid;gap:clamp(10px,1.6vh,18px);max-width:1180px}
+  .pick-row{display:grid;grid-template-columns:7.5em 1fr;align-items:start;gap:1em;padding:.8em 1em;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--r);background:var(--panel);box-shadow:var(--shadow)}
+  .pick-row>b{font-size:var(--fs-body);padding-top:.2em}
+  .pick-opts{display:flex;flex-wrap:wrap;gap:.5em .6em}
+  .pick{min-height:44px;padding:.4em 1em;border:1.5px solid var(--line-2);border-radius:var(--r);background:var(--panel-2);font-weight:800;font-size:var(--fs-small);line-height:1.35;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+  .pick small{display:block;font-weight:600;font-size:clamp(12px,.95vw,15px);color:var(--ink-3)}
+  .pick:hover{border-color:var(--accent);transform:translateY(-1px)}
+  .pick:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .pick[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .pick[aria-pressed=true] small{color:var(--on-accent);opacity:.85}
+  .slot{color:var(--accent2);border-bottom:2px dashed var(--accent2)}
+  .slot.filled{color:var(--accent);border-bottom:2px solid var(--accent);font-weight:800}
+  @media (max-width:820px){ .pick-row{grid-template-columns:1fr;gap:.5em} }
+
+  /* ═════ 大連結、整頁圖片 ═════ */
+  .sr-only{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  .biglink{display:inline-flex;align-items:center;gap:.6em;padding:.6em 1.3em;border-radius:var(--r);background:var(--accent);color:var(--on-accent);
+    font-size:var(--fs-h3);font-weight:900;text-decoration:none;box-shadow:0 10px 26px rgb(var(--accent-rgb)/.28);transition:transform .15s,box-shadow .15s}
+  .biglink:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgb(var(--accent-rgb)/.38)}
+  .biglink:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+  .biglink small{font-size:var(--fs-small);font-weight:700;opacity:.9;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+  .sublink{display:inline-block;margin-top:1em;font-size:var(--fs-small);color:var(--accent);font-weight:800;text-decoration:none;border-bottom:1px solid rgb(var(--accent-rgb)/.4)}
+  .pic .wrap{display:grid;place-items:center}
+  .pic a{display:block;line-height:0}
+  .pic img{display:block;width:100%;height:auto;border-radius:var(--r);border:1px solid var(--line-2);box-shadow:var(--shadow)}
+  .deck-mode .slide.pic{padding-top:clamp(20px,4vh,40px);padding-bottom:clamp(74px,11vh,96px)}
+  .deck-mode .pic img{width:auto;max-width:100%;max-height:calc(100vh - clamp(20px,4vh,40px) - clamp(74px,11vh,96px));max-height:calc(100dvh - clamp(20px,4vh,40px) - clamp(74px,11vh,96px))}
+
+  .checks.steps li{border-color:var(--line-2);background:var(--panel);color:var(--ink-2)}
+  .checks.steps{counter-reset:st}
+  .checks.steps li::before{counter-increment:st;content:counter(st) "　";color:var(--accent);font-weight:900}
+
+  .tbl.num td{font-variant-numeric:tabular-nums}
+  .tbl.num td:first-child{white-space:nowrap}
+  .tbl .src{font-size:var(--fs-label);color:var(--ink-3);font-weight:600}
+
+
+
+
+  .vs.tight .vs-col{padding:1em 1.2em 1.1em}
+  .vs.tight .vs-col li{font-size:var(--fs-small)}
+  .vs.tight .vs-col h3{margin-bottom:.35em}
+
+  /* ═════ 練習音樂（只在練習頁出現，預設關） ═════ */
+  .bgm-panel{position:fixed;top:14px;right:18px;z-index:45;display:flex;align-items:center;gap:10px;
+    background:rgb(var(--panel-rgb)/.94);border:1px solid var(--line-2);border-radius:999px;padding:5px 14px 5px 6px;
+    box-shadow:0 4px 12px rgb(var(--ink-rgb)/.14);backdrop-filter:blur(8px);font-size:14px;color:var(--ink)}
+  .bgm-panel[hidden]{display:none}
+  body:not(.deck-mode) .bgm-panel{top:66px}
+  .bgm-btn{display:inline-flex;align-items:center;gap:.5em;min-height:36px;padding:0 .9em 0 .7em;border:0;border-radius:999px;background:transparent;
+    color:var(--ink);font:inherit;font-weight:800;cursor:pointer;transition:background .15s,color .15s}
+  .bgm-btn:hover{background:var(--accent-soft)}
+  .bgm-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .bgm-btn[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+  .bgm-icon{font-size:17px;line-height:1}
+  .bgm-time{font-variant-numeric:tabular-nums}
+  .bgm-slider{appearance:none;-webkit-appearance:none;width:70px;height:4px;background:rgb(var(--ink-rgb)/.22);border-radius:999px;outline:none;cursor:pointer}
+  .bgm-slider::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--accent);cursor:pointer;border:2px solid #fff}
+  .bgm-slider::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--accent);cursor:pointer;border:2px solid #fff}
+  @media (max-width:820px){ .bgm-panel{top:8px;right:10px;gap:6px;padding:4px 10px 4px 4px} body:not(.deck-mode) .bgm-panel{top:60px} .bgm-slider{width:50px} .bgm-name{display:none} }
+
+
+  /* ═════ 檢查用（網址加 ?check 才會出現） ═════ */
+  .checking *,.checking *::before,.checking *::after{animation:none!important;transition:none!important}
+  .checking.deck-mode .fragment{transform:none}
+  .check-panel{position:fixed;right:18px;top:18px;z-index:70;width:min(460px,calc(100vw - 36px));max-height:70vh;overflow:auto;
+    padding:1em 1.1em;border-radius:var(--r);background:var(--panel);border:2px solid var(--accent2);color:var(--ink);font-size:15px;line-height:1.6;
+    box-shadow:0 18px 40px rgb(var(--ink-rgb)/.25)}
+  .check-panel b{display:block;margin-bottom:.4em}
+  .check-panel ol{margin:0;padding:0;list-style:none}
+  .check-panel li{padding:.35em 0;border-top:1px solid var(--line)}
+  .check-panel button{margin-right:.6em;padding:.1em .7em;border:1px solid var(--line-2);border-radius:999px;background:var(--panel-2);font-weight:800;cursor:pointer}
+</style>
+</head>
+<body>
+
+<!-- 練習音樂：assets/practice-music.mp3 存在時，有 data-practice 的練習頁右上角會出現開關（預設關）。不需要可以整段刪掉 -->
+<audio id="practiceMusic" preload="none">
+  <source src="assets/practice-music.mp3" type="audio/mpeg">
+</audio>
+<div class="bgm-panel" id="bgmPanel" hidden>
+  <button class="bgm-btn" id="bgmToggle" type="button" aria-pressed="false" title="播放練習音樂"><span class="bgm-icon" aria-hidden="true">🔇</span><span class="bgm-name">練習音樂</span><span class="bgm-time"></span></button>
+  <input type="range" class="bgm-slider" id="bgmVolume" min="0" max="100" value="30" title="調整音量" aria-label="練習音樂音量">
+</div>
+
+<div class="progress" aria-hidden="true"><div class="progress-bar"></div></div>
+
+<header class="readbar">
+  <span class="title">用 AI 整理會議紀錄</span>
+  <span class="control-group">
+    <button class="tool-btn toc-toggle" type="button" aria-label="打開目錄">目錄</button>
+    <button class="tool-btn mode-toggle" type="button">逐頁模式</button>
+  </span>
+</header>
+
+<!-- ↓↓↓ 從這裡到 </main> 之間是每一頁的內容。現在放的是每種元件的範例頁（都帶 data-sample），做簡報時整段換成課程內容 ↓↓↓ -->
+<main class="deck" aria-live="polite">
+
+<section class="slide cover active" data-section="開場" data-toc="開場">
+  <div class="wrap">
+    <p class="kicker">90 分鐘實作課</p>
+    <h1>用 AI 整理<br>會議紀錄</h1>
+    <div class="cover-rule" aria-hidden="true"></div>
+  </div>
+  <aside class="notes">封面。這是 90 分鐘的實作課，對象是行政人員、專案助理。每個人帶自己的筆電，已經有 AI 聊天工具的帳號，全程跟著做。</aside>
+</section>
+
+
+<section class="slide" data-section="開場">
+  <div class="wrap">
+    <p class="kicker">先來舉個手</p>
+    <h2>先問大家三題</h2>
+    <div class="hands">
+      <div class="hand fragment"><span class="q">第一題</span><b>開完會要<em>自己打會議紀錄</em>的</b></div>
+      <div class="hand fragment" style="--edge:var(--accent2)"><span class="q">第二題</span><b>用過手機錄音、<em>事後再聽一次</em>的</b></div>
+      <div class="hand fragment"><span class="q">第三題</span><b>已經<em>用 AI 整理過會議紀錄</em>的</b></div>
+    </div>
+  </div>
+  <aside class="notes">請大家舉手。一題一題按出來：第一題，開完會要自己打會議紀錄的；第二題，用過手機錄音、事後再聽一次的；第三題，已經用 AI 整理過會議紀錄的。</aside>
+</section>
+
+
+<section class="slide chapter" data-section="01 逐字稿和會議紀錄" data-toc="01 逐字稿和會議紀錄差在哪">
+  <div class="wrap">
+    <span class="chapter-no" aria-hidden="true">01</span>
+    <div>
+      <h2>逐字稿和會議紀錄差在哪</h2>
+      <ul class="chapter-list"><li>逐字稿和會議紀錄</li><li>AI 做的事</li><li>要人補的地方</li></ul>
+    </div>
+  </div>
+  <aside class="notes">第一段：先分清楚逐字稿和會議紀錄，再看 AI 在中間做什麼、做不到什麼。</aside>
+</section>
+
+
+<section class="slide" data-section="01 逐字稿和會議紀錄" data-ch="01">
+  <div class="wrap">
+    <p class="kicker">逐字稿和會議紀錄</p>
+    <h2>會議紀錄只留三樣東西</h2>
+    <div class="vs">
+      <div class="vs-col fragment"><p class="tagline">逐字稿</p><h3>每一句話都打出來</h3><ul><li>每個人說的每一句話</li><li>一小時的會議大概一萬五千字</li><li>沒有人會看完</li></ul></div>
+      <div class="vs-col good fragment"><p class="tagline">會議紀錄</p><h3>只留三樣</h3><ul><li>決定了什麼</li><li>誰要做什麼</li><li>什麼時候要做完</li></ul></div>
+    </div>
+  </div>
+  <aside class="notes">逐字稿是把會議上每個人說的每一句話都打出來，一小時的會議大概一萬五千字，沒有人會看完。會議紀錄只留三樣東西：決定了什麼、誰要做什麼、什麼時候要做完。左邊先按出來，右邊再按。</aside>
+</section>
+
+
+<section class="slide" data-section="01 逐字稿和會議紀錄" data-ch="01">
+  <div class="wrap">
+    <p class="kicker">AI 做的事</p>
+    <h2>AI 讀完整份逐字稿，整理成一頁</h2>
+    <svg class="dia" viewBox="0 0 1100 200" role="img" aria-label="逐字稿交給 AI，AI 讀完整份，找出決定、負責人、期限，整理成一頁會議紀錄">
+      <g class="fragment">
+        <rect x="20" y="40" width="290" height="110" rx="8" class="bx"/>
+        <text x="165" y="88" text-anchor="middle" font-size="24" class="t">逐字稿</text>
+        <text x="165" y="120" text-anchor="middle" font-size="17" class="s">整份會議的字</text>
+      </g>
+      <g class="fragment">
+        <path d="M318 95H397" pathLength="100" class="ln draw"/><path d="M389 85l12 10-12 10" class="ln"/>
+        <rect x="405" y="40" width="290" height="110" rx="8" class="bx ac"/>
+        <text x="550" y="88" text-anchor="middle" font-size="24" class="ac-t">AI</text>
+        <text x="550" y="120" text-anchor="middle" font-size="17" class="s">找出決定、負責人、期限</text>
+      </g>
+      <g class="fragment">
+        <path d="M703 95H782" pathLength="100" class="ln draw"/><path d="M774 85l12 10-12 10" class="ln"/>
+        <g class="pop"><rect x="790" y="40" width="290" height="110" rx="8" class="bx am"/>
+        <text x="935" y="88" text-anchor="middle" font-size="24" class="am">一頁會議紀錄</text>
+        <text x="935" y="120" text-anchor="middle" font-size="17" class="s">整理好的結果</text></g>
+      </g>
+    </svg>
+  </div>
+  <aside class="notes">AI 在這中間做的事：讀完整份逐字稿，找出決定、負責人、期限，整理成一頁。三個框一個一個按出來，線會畫出來，最後的結果框彈出來。</aside>
+</section>
+
+
+<section class="slide" data-section="01 逐字稿和會議紀錄" data-ch="01">
+  <div class="wrap">
+    <p class="kicker">要人補的地方</p>
+    <h2>AI 只看得到逐字稿裡有的字</h2>
+    <div class="vs">
+      <div class="vs-col fragment"><p class="tagline">會議上</p><h3>用手指著螢幕說</h3><p>「這個下週給我」</p></div>
+      <div class="vs-col bad fragment"><p class="tagline">逐字稿裡</p><h3>只有「這個」</h3><p>AI 不知道是哪一個</p></div>
+    </div>
+    <p class="foot fragment">這種地方要人補</p>
+  </div>
+  <aside class="notes">但它只看得到逐字稿裡有的字。會議上用手指著螢幕說「這個下週給我」，逐字稿裡只有「這個」，AI 不知道是哪一個。這種地方要人補。左邊、右邊、最後一句各按一次。</aside>
+</section>
+
+
+<section class="slide statement" data-section="01 逐字稿和會議紀錄" data-ch="01">
+  <div class="wrap">
+    <p class="kicker">這一段的結論</p>
+    <h2>AI 負責<span class="hl">讀完和整理</span>，人負責<span class="hl">確認</span></h2>
+  </div>
+  <aside class="notes">這一段的結論：AI 負責讀完和整理，人負責確認。</aside>
+</section>
+
+
+<section class="slide chapter" data-section="02 第一次整理" data-toc="02 第一次整理">
+  <div class="wrap">
+    <span class="chapter-no" aria-hidden="true">02</span>
+    <div>
+      <h2>第一次整理</h2>
+      <ul class="chapter-list"><li>先準備逐字稿</li><li>貼上這段提示詞</li><li>自己核對三件事</li><li>為什麼要寫「不要自己猜」</li></ul>
+    </div>
+  </div>
+  <aside class="notes">第二段：全程跟著做。先準備逐字稿，再貼提示詞，做完自己核對，最後講為什麼提示詞裡要寫「不要自己猜」。</aside>
+</section>
+
+
+<section class="slide" data-section="02 第一次整理" data-ch="02">
+  <div class="wrap">
+    <p class="kicker">先準備逐字稿</p>
+    <h2>桌面建一個「會議練習」資料夾</h2>
+    <div class="split">
+      <figure class="shot" data-src="img/02_建立會議練習資料夾.png">
+        <figcaption><b>老師現場操作</b><span>桌面按右鍵 → 新增 → 資料夾</span><code>想放截圖：存成 img/02_建立會議練習資料夾.png</code></figcaption>
+      </figure>
+      <ul class="callouts">
+        <li class="fragment"><b>資料夾叫「會議練習」</b><span>建在桌面</span></li>
+        <li class="fragment b"><b>放進「範例逐字稿.txt」</b><span>講師發的檔案</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">在桌面建一個資料夾叫「會議練習」，把講師發的「範例逐字稿.txt」放進去。這一步請學員看講師螢幕操作：桌面按右鍵 → 新增 → 資料夾。這一頁可以放截圖，存成 img/02_建立會議練習資料夾.png 就會自動出現。右邊兩格一格一格按出來。</aside>
+</section>
+
+
+<section class="slide" data-practice data-section="02 第一次整理" data-ch="02">
+  <div class="wrap">
+    <p class="kicker">實作 ①　貼上這段提示詞</p>
+    <h2>逐字稿整份貼上，後面接這段話送出</h2>
+    <p class="prompt-label">把逐字稿整份貼到聊天視窗，後面接這段話送出</p>
+    <div class="prompt long"><span class="prompt-text">以上是一場會議的逐字稿。請整理成會議紀錄，只列三個部分：
+一、決議事項
+二、待辦事項（每一項寫出負責人和期限；逐字稿沒有提到的就寫「未指定」，不要自己猜）
+三、還沒有結論的問題
+請用條列，每一條不超過兩行。</span><button class="copy" type="button">複製</button></div>
+  </div>
+  <aside class="notes">把逐字稿整份貼到聊天視窗，後面接這段話送出。右上角有複製鈕，也可以讓學員自己開這份簡報來複製。提示詞的字不要改。做完請接著看下一頁，自己核對。</aside>
+</section>
+
+
+<section class="slide" data-section="02 第一次整理" data-ch="02">
+  <div class="wrap">
+    <p class="kicker">自己核對</p>
+    <h2>做完請自己核對三件事</h2>
+    <ul class="checks">
+      <li class="fragment">決議事項有沒有漏掉</li>
+      <li class="fragment">每個待辦都有負責人和期限，或者寫著「未指定」</li>
+      <li class="fragment">沒有出現逐字稿裡沒有的人名</li>
+    </ul>
+  </div>
+  <aside class="notes">做完請自己核對三件事：決議事項有沒有漏掉；每個待辦都有負責人和期限，或者寫著「未指定」；沒有出現逐字稿裡沒有的人名。一項一項按出來，給大家時間對自己的結果。</aside>
+</section>
+
+
+<section class="slide" data-section="02 第一次整理" data-ch="02">
+  <div class="wrap">
+    <p class="kicker">為什麼要寫「不要自己猜」</p>
+    <h2>寫了「不要自己猜」，沒有負責人就會寫「未指定」</h2>
+    <div class="vs">
+      <div class="vs-col bad fragment"><p class="tagline">沒寫這句</p><h3>從出席名單挑一個人填上去</h3><p>看起來很完整，其實是錯的</p></div>
+      <div class="vs-col good fragment"><p class="tagline">寫了這句</p><h3>老實寫「未指定」</h3><p>你一眼就知道哪裡要去問</p></div>
+    </div>
+  </div>
+  <aside class="notes">沒寫這句的時候，AI 看到沒有負責人的待辦，常常會從出席名單裡挑一個人填上去，看起來很完整，其實是錯的。寫了這句，它會老實寫「未指定」，你一眼就知道哪裡要去問。左右各按一次。</aside>
+</section>
+
+
+<section class="slide chapter" data-section="03 依照對象換格式" data-toc="03 依照對象換格式">
+  <div class="wrap">
+    <span class="chapter-no" aria-hidden="true">03</span>
+    <div>
+      <h2>依照對象換格式</h2>
+      <ul class="chapter-list"><li>三種對象</li><li>選對象和語氣</li><li>改寫提示詞</li></ul>
+    </div>
+  </div>
+  <aside class="notes">第三段：同一份會議紀錄，給不同的人看，要的東西不一樣。</aside>
+</section>
+
+
+<section class="slide" data-section="03 依照對象換格式" data-ch="03">
+  <div class="wrap">
+    <p class="kicker">三種對象</p>
+    <h2>同一份會議紀錄，給不同的人看，格式不一樣</h2>
+    <table class="tbl">
+      <thead><tr><th>給誰看</th><th>他最想知道</th><th>格式</th></tr></thead>
+      <tbody>
+        <tr class="fragment"><td>主管</td><td>決定了什麼、有沒有卡住</td><td>三行以內的摘要</td></tr>
+        <tr class="fragment"><td>出席的同事</td><td>自己要做什麼</td><td>依負責人分組的待辦清單</td></tr>
+        <tr class="fragment"><td>沒出席的人</td><td>發生了什麼事</td><td>照時間順序的重點</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="notes">同一份會議紀錄，給不同的人看，要的東西不一樣。主管最想知道決定了什麼、有沒有卡住，用三行以內的摘要；出席的同事最想知道自己要做什麼，用依負責人分組的待辦清單；沒出席的人最想知道發生了什麼事，用照時間順序的重點。一列一列按出來。</aside>
+</section>
+
+
+<section class="slide" data-section="03 依照對象換格式" data-ch="03">
+  <div class="wrap">
+    <p class="kicker">自己選</p>
+    <h2>先選一種對象和一種語氣</h2>
+    <div class="picker">
+      <div class="pick-row fragment" data-key="who">
+        <b>給誰看</b>
+        <div class="pick-opts">
+          <button class="pick" type="button" aria-pressed="false" data-value="主管">主管</button>
+          <button class="pick" type="button" aria-pressed="false" data-value="出席的同事">出席的同事</button>
+          <button class="pick" type="button" aria-pressed="false" data-value="沒出席的人">沒出席的人</button>
+        </div>
+      </div>
+      <div class="pick-row fragment" data-key="tone">
+        <b>語氣</b>
+        <div class="pick-opts">
+          <button class="pick" type="button" aria-pressed="false" data-value="簡短直接">簡短直接</button>
+          <button class="pick" type="button" aria-pressed="false" data-value="完整客氣">完整客氣</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">請學員從下面選一種對象和一種語氣，填進提示詞。這一頁先選，下一頁的提示詞裡同名的空格會自動換成選的字。點一下選好，再點一次取消。</aside>
+</section>
+
+
+<section class="slide" data-practice data-section="03 依照對象換格式" data-ch="03">
+  <div class="wrap">
+    <p class="kicker">實作 ②　改寫提示詞</p>
+    <h2>把剛才的會議紀錄，改寫成給對象看的版本</h2>
+    <div class="prompt long"><span class="prompt-text">請把剛才的會議紀錄改寫成給<span class="slot" data-slot="who" data-default="［主管／出席的同事／沒出席的人，擇一］">［主管／出席的同事／沒出席的人，擇一］</span>看的版本，語氣<span class="slot" data-slot="tone" data-default="［簡短直接／完整客氣，擇一］">［簡短直接／完整客氣，擇一］</span>，可以直接貼到通訊軟體的長度。</span><button class="copy" type="button">複製</button></div>
+  </div>
+  <aside class="notes">提示詞裡有兩個空格，是上一頁選的對象和語氣。複製出去的是當下畫面上的字。如果還沒選，複製出去的會是帶中括號的原文，要先回上一頁選。</aside>
+</section>
+
+
+<section class="slide chapter" data-section="04 哪些會議不要丟給 AI" data-toc="04 哪些會議不要丟給 AI">
+  <div class="wrap">
+    <span class="chapter-no" aria-hidden="true">04</span>
+    <div>
+      <h2>哪些會議不要丟給 AI</h2>
+      <ul class="chapter-list"><li>可以用</li><li>先問過再用</li><li>參考資料</li></ul>
+    </div>
+  </div>
+  <aside class="notes">第四段：哪些會議可以用 AI 整理，哪些要先問過。</aside>
+</section>
+
+
+<section class="slide" data-section="04 哪些會議不要丟給 AI" data-ch="04">
+  <div class="wrap">
+    <p class="kicker">可以用、先問過再用</p>
+    <h2>例行和內部進度會議可以用，其他先問過</h2>
+    <div class="vs">
+      <div class="vs-col good fragment"><p class="tagline">可以用</p><ul><li>例行的工作會議</li><li>內部的專案進度會議</li></ul></div>
+      <div class="vs-col bad fragment"><p class="tagline">先問過再用</p><ul><li>有談到人事、薪資、考績的會議</li><li>有客戶或廠商個人資料的會議</li><li>公司規定不能外流的內容</li></ul></div>
+    </div>
+    <p class="foot fragment">公司有沒有規定，以公司的資訊安全規範為準；不確定就先問主管</p>
+  </div>
+  <aside class="notes">可以用的有兩種：例行的工作會議、內部的專案進度會議。先問過再用的有三種：有談到人事、薪資、考績的會議，有客戶或廠商個人資料的會議，公司規定不能外流的內容。公司有沒有規定，以公司的資訊安全規範為準；不確定就先問主管。左邊、右邊、最後一句各按一次。</aside>
+</section>
+
+
+<section class="slide" data-section="04 哪些會議不要丟給 AI" data-ch="04">
+  <div class="wrap">
+    <p class="kicker">參考資料</p>
+    <h2>個人資料保護委員會網站</h2>
+    <a class="biglink" href="https://www.pdpc.gov.tw/" target="_blank" rel="noopener">開啟網站 ↗<small>www.pdpc.gov.tw</small></a>
+  </div>
+  <aside class="notes">參考資料：個人資料保護委員會網站 https://www.pdpc.gov.tw/。需要的話現場點開給大家看。</aside>
+</section>
+
+
+<section class="slide statement" data-section="結尾" data-toc="結尾">
+  <div class="wrap">
+    <p class="kicker">最後</p>
+    <h2>回去之後，<span class="hl">下一場會議就試一次</span></h2>
+    <p class="lead">錄音、轉逐字稿、貼上提示詞、自己核對三件事</p>
+  </div>
+  <aside class="notes">回去之後，下一場會議就試一次：錄音、轉逐字稿、貼上提示詞、自己核對三件事。</aside>
+</section>
+
+</main>
+<!-- ↑↑↑ 每一頁的內容到這裡為止。下面是控制列與程式，不用改 ↑↑↑ -->
+
+<div class="notes-panel" aria-live="polite" hidden></div>
+<div class="toast" role="status" aria-live="polite"></div>
+
+<nav class="toc" aria-label="目錄" hidden>
+  <div class="toc-head"><p class="toc-title"><b>目錄</b></p><button class="tool-btn toc-close" type="button" aria-label="關閉目錄">關閉</button></div>
+  <ol class="toc-list"></ol>
+</nav>
+
+<div class="controls">
+  <div class="control-group">
+    <button class="nav-btn prev" type="button" aria-label="上一頁">←</button>
+    <button class="nav-btn next" type="button" aria-label="下一頁">→</button>
+    <span class="counter">1 / 1</span>
+    <span class="section-name">開場</span>
+  </div>
+  <div class="control-group">
+    <button class="tool-btn toc-toggle" type="button" aria-label="打開目錄">目錄</button>
+    <button class="tool-btn notes-toggle" type="button" aria-pressed="false">講稿</button>
+    <button class="tool-btn mode-toggle" type="button">閱讀模式</button>
+    <button class="tool-btn fs-toggle" type="button">全螢幕</button>
+  </div>
+</div>
+
+<script>
+function startDeck() {
+  const slides = [...document.querySelectorAll('.slide')];
+  const body = document.body;
+  const deck = document.querySelector('.deck');
+  const progress = document.querySelector('.progress-bar');
+  const counter = document.querySelector('.counter');
+  const sectionName = document.querySelector('.section-name');
+  const notesPanel = document.querySelector('.notes-panel');
+  const notesBtn = document.querySelector('.notes-toggle');
+  const toast = document.querySelector('.toast');
+  const toc = document.querySelector('.toc');
+  const tocList = document.querySelector('.toc-list');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const narrow = window.matchMedia('(max-width: 820px)');
+  const MODE_KEY = 'deck-mode:' + location.pathname;   // 每份簡報各自記住上次用逐頁還是閱讀模式
+  let index = 0;
+  let mode = 'deck';
+  let notesOn = false;
+  let toastTimer = 0;
+  let lastFocus = null;
+
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* 無法儲存就算了 */ } }
+  };
+  const fragments = slide => [...slide.querySelectorAll('.fragment')];
+  const setFragments = (slide, on) => fragments(slide).forEach(f => f.classList.toggle('visible', on));
+
+  function say(message) {
+    toast.textContent = message;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  // 目錄
+  const chapters = slides.map((slide, i) => ({ slide, i })).filter(c => c.slide.dataset.toc);
+  chapters.forEach(({ slide, i }) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.index = String(i);
+    btn.textContent = slide.dataset.toc;
+    btn.addEventListener('click', () => { closeToc(); go(i); });
+    li.append(btn);
+    tocList.append(li);
+  });
+
+  // 練習音樂：只在有 data-practice 的練習頁出現，預設關；按一下從頭播，播完或換頁就停
+  // assets/practice-music.mp3 不存在時，整個開關不會出現
+  const music = document.getElementById('practiceMusic');
+  const musicPanel = document.getElementById('bgmPanel');
+  const musicBtn = document.getElementById('bgmToggle');
+  const musicVol = document.getElementById('bgmVolume');
+  const hasMusicUi = !!(music && musicPanel && musicBtn && musicVol);
+  let musicReady = false;
+  let musicSlide = -1;
+  const clock = sec => { const s = Math.max(0, Math.ceil(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  function drawMusic() {
+    if (!hasMusicUi) return;
+    const on = !music.paused && !music.ended;
+    const total = Number.isFinite(music.duration) ? music.duration : 0;
+    musicBtn.setAttribute('aria-pressed', String(on));
+    musicBtn.title = on ? '關掉練習音樂' : '播放練習音樂';
+    musicBtn.querySelector('.bgm-icon').textContent = on ? '🎵' : '🔇';
+    musicBtn.querySelector('.bgm-time').textContent = total ? clock(on ? total - music.currentTime : total) : '';
+  }
+  function stopMusic() {
+    if (!hasMusicUi) return;
+    music.pause();
+    if (music.currentTime) { try { music.currentTime = 0; } catch (e) { /* 還沒載入就不用倒帶 */ } }
+    drawMusic();
+  }
+  function syncMusic() {
+    if (!hasMusicUi) return;
+    if (musicSlide !== index) { stopMusic(); musicSlide = index; }
+    musicPanel.hidden = !(musicReady && slides[index].hasAttribute('data-practice'));
+  }
+  if (hasMusicUi) {
+    musicBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (event.detail) musicBtn.blur();
+      if (!music.paused && !music.ended) { stopMusic(); return; }
+      if (music.currentTime) { try { music.currentTime = 0; } catch (e) { /* 同上 */ } }
+      Promise.resolve(music.play()).catch(() => { drawMusic(); say('音樂沒有播出來，請再按一次'); });
+    });
+    ['play', 'playing', 'pause', 'timeupdate', 'loadedmetadata'].forEach(name => music.addEventListener(name, drawMusic));
+    music.addEventListener('ended', stopMusic);
+    let musicVolume = 30;
+    const savedVolume = parseFloat(store.get('bgm_volume'));
+    if (Number.isFinite(savedVolume)) musicVolume = Math.max(0, Math.min(100, savedVolume));
+    music.volume = musicVolume / 100;
+    musicVol.value = String(musicVolume);
+    musicVol.addEventListener('input', () => {
+      const v = Math.max(0, Math.min(100, Number(musicVol.value) || 0));
+      music.volume = v / 100;
+      store.set('bgm_volume', String(v));
+    });
+    musicVol.addEventListener('change', () => musicVol.blur());
+    musicPanel.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
+    // 讀得到音樂檔的長度，才算有音樂
+    music.addEventListener('loadedmetadata', () => { musicReady = true; syncMusic(); drawMusic(); }, { once: true });
+    music.preload = 'metadata';
+    music.load();
+  }
+  function updateChrome() {
+    syncMusic();
+    counter.textContent = `${index + 1} / ${slides.length}`;
+    sectionName.textContent = slides[index].dataset.section || '';
+    progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+    const note = slides[index].querySelector('.notes');
+    notesPanel.textContent = note ? note.textContent.trim() : '這一頁沒有講稿。';
+    notesPanel.hidden = !(notesOn && mode === 'deck');
+    let current = chapters[0];
+    chapters.forEach(c => { if (c.i <= index) current = c; });
+    tocList.querySelectorAll('button').forEach(b => {
+      if (current && Number(b.dataset.index) === current.i) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
+    try { history.replaceState(null, '', `#${index + 1}`); } catch (e) { /* file:// 某些瀏覽器不允許 */ }
+  }
+
+  function show(i, revealAll = false) {
+    index = Math.max(0, Math.min(i, slides.length - 1));
+    slides.forEach((slide, k) => {
+      const on = k === index;
+      slide.classList.toggle('active', on);
+      slide.inert = !on;
+      slide.setAttribute('aria-hidden', on ? 'false' : 'true');
+    });
+    setFragments(slides[index], revealAll);
+    updateChrome();
+  }
+
+  function next() {
+    const hidden = fragments(slides[index]).find(f => !f.classList.contains('visible'));
+    if (hidden) { hidden.classList.add('visible'); return; }
+    if (index < slides.length - 1) show(index + 1);
+  }
+
+  function prev() {
+    const shown = fragments(slides[index]).filter(f => f.classList.contains('visible'));
+    if (shown.length) { shown[shown.length - 1].classList.remove('visible'); return; }
+    if (index > 0) show(index - 1, true);
+  }
+
+  function go(i) {
+    if (mode === 'deck') { show(i); return; }
+    index = i;
+    slides[i].scrollIntoView({ block: 'start', behavior: reduce.matches ? 'auto' : 'smooth' });
+    updateChrome();
+  }
+
+  // 閱讀模式：捲動時找出畫面上方 35% 那條線所在的頁
+  let scrollTracking = false;
+  let scrollTimer = 0;
+  function trackScroll() {
+    if (mode !== 'reading' || !scrollTracking) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      const line = window.innerHeight * 0.35;
+      let current = 0;
+      for (let i = 0; i < slides.length; i++) {
+        if (slides[i].getBoundingClientRect().top <= line) current = i; else break;
+      }
+      if (current !== index) { index = current; updateChrome(); }
+    }, 80);
+  }
+  window.addEventListener('scroll', trackScroll, { passive: true });
+  function startObserver() { scrollTracking = true; }
+  function stopObserver() { scrollTracking = false; clearTimeout(scrollTimer); }
+
+  function setMode(next, { save = false, revealAll = true } = {}) {
+    mode = next;
+    body.classList.toggle('deck-mode', mode === 'deck');
+    body.classList.toggle('reading', mode === 'reading');
+    document.querySelectorAll('.mode-toggle').forEach(b => { b.textContent = mode === 'deck' ? '閱讀模式' : '逐頁模式'; });
+    if (save) store.set(MODE_KEY, mode);
+    if (mode === 'reading') {
+      slides.forEach(slide => { slide.inert = false; slide.removeAttribute('aria-hidden'); });
+      const target = index;
+      stopObserver();
+      slides[target].scrollIntoView({ block: 'start', behavior: 'instant' });
+      index = target;
+      updateChrome();
+      setTimeout(startObserver, 100);
+    } else {
+      stopObserver();
+      window.scrollTo(0, 0);
+      show(index, revealAll);
+    }
+  }
+
+  function openToc() {
+    lastFocus = document.activeElement;
+    toc.hidden = false;
+    const target = tocList.querySelector('[aria-current]') || tocList.querySelector('button');
+    if (target) target.focus();
+  }
+  function closeToc() {
+    if (toc.hidden) return;
+    toc.hidden = true;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  function toggleToc() { if (toc.hidden) openToc(); else closeToc(); }
+
+  function toggleNotes() {
+    notesOn = !notesOn;
+    notesBtn.setAttribute('aria-pressed', String(notesOn));
+    updateChrome();
+  }
+
+  function toggleFullscreen() {
+    const root = document.documentElement;
+    if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); return; }
+    if (!root.requestFullscreen) { say('這個瀏覽器不支援全螢幕，請按 F11'); return; }
+    let settled = false;
+    root.requestFullscreen().then(() => { settled = true; }).catch(() => { settled = true; say('無法切換全螢幕，請按 F11'); });
+    setTimeout(() => { if (!settled && !document.fullscreenElement) say('無法切換全螢幕，請按 F11'); }, 1000);
+  }
+
+  // 複製
+  function legacyCopy(text) {
+    return new Promise((resolve, reject) => {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+      document.body.append(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      area.remove();
+      ok ? resolve() : reject(new Error('copy failed'));
+    });
+  }
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+    }
+    return legacyCopy(text);
+  }
+  document.querySelectorAll('.copy').forEach(btn => {
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      const text = btn.closest('.prompt').querySelector('.prompt-text').textContent.trim();
+      const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
+      copyText(text).then(() => {
+        btn.textContent = '已複製';
+        btn.classList.add('done');
+        say('已複製');
+        setTimeout(() => { btn.textContent = label; btn.classList.remove('done'); }, 1600);
+      }).catch(() => say('無法自動複製，請手動選取文字'));
+    });
+  });
+
+  // 選項：點了之後，提示詞裡同一格跟著換；再點一次取消
+  document.querySelectorAll('.pick').forEach(btn => {
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      const row = btn.closest('.pick-row');
+      const was = btn.getAttribute('aria-pressed') === 'true';
+      row.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      if (!was) btn.setAttribute('aria-pressed', 'true');
+      document.querySelectorAll('.slot[data-slot="' + row.dataset.key + '"]').forEach(el => {
+        el.textContent = was ? el.dataset.default : btn.dataset.value;
+        el.classList.toggle('filled', !was);
+      });
+    });
+  });
+
+  // 頁籤
+  document.querySelectorAll('[role=tablist]').forEach(list => {
+    const tabs = [...list.querySelectorAll('[role=tab]')];
+    function select(tab) {
+      tabs.forEach(t => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        const panel = document.getElementById(t.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !on;
+      });
+    }
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', event => {
+        let j = -1;
+        if (event.key === 'ArrowRight') j = (i + 1) % tabs.length;
+        if (event.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+        if (event.key === 'Home') j = 0;
+        if (event.key === 'End') j = tabs.length - 1;
+        if (j < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        select(tabs[j]);
+        tabs[j].focus();
+      });
+    });
+  });
+
+  // 按鈕
+  document.querySelector('.next').addEventListener('click', next);
+  document.querySelector('.prev').addEventListener('click', prev);
+  document.querySelector('.fs-toggle').addEventListener('click', toggleFullscreen);
+  notesBtn.addEventListener('click', toggleNotes);
+  document.querySelectorAll('.toc-toggle').forEach(b => b.addEventListener('click', toggleToc));
+  document.querySelector('.toc-close').addEventListener('click', closeToc);
+  document.querySelectorAll('.mode-toggle').forEach(b => b.addEventListener('click', () => setMode(mode === 'deck' ? 'reading' : 'deck', { save: true })));
+
+  // 鍵盤
+  document.addEventListener('keydown', event => {
+    const t = event.target;
+    const tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') { closeToc(); return; }
+    const key = event.key.toLowerCase();
+    if (key === 't') { toggleToc(); return; }
+    if (mode !== 'deck') return;
+    if (!toc.hidden) return;
+    const onControl = tag === 'BUTTON' || tag === 'A';
+    if (event.key === 'ArrowRight' || event.key === 'PageDown' || (event.key === ' ' && !onControl)) { event.preventDefault(); next(); }
+    else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); prev(); }
+    else if (event.key === 'Home') { event.preventDefault(); show(0); }
+    else if (event.key === 'End') { event.preventDefault(); show(slides.length - 1, true); }
+    else if (key === 'n') toggleNotes();
+    else if (key === 'f') toggleFullscreen();
+  });
+
+  // 觸控滑動（只在逐頁模式，點到按鈕或提示詞時不翻頁）
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+  deck.addEventListener('touchstart', event => {
+    tracking = mode === 'deck' && !event.target.closest('button, a, [role=tab], .prompt, .tree');
+    if (!tracking) return;
+    startX = event.changedTouches[0].clientX;
+    startY = event.changedTouches[0].clientY;
+  }, { passive: true });
+  deck.addEventListener('touchend', event => {
+    if (!tracking) return;
+    tracking = false;
+    const dx = event.changedTouches[0].clientX - startX;
+    const dy = event.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { dx < 0 ? next() : prev(); }
+  }, { passive: true });
+
+  window.addEventListener('orientationchange', () => {
+    if (mode === 'reading') setTimeout(() => slides[index].scrollIntoView({ block: 'start', behavior: 'instant' }), 300);
+  });
+
+  // 開始
+  const startPage = parseInt(location.hash.slice(1), 10);
+  index = Number.isInteger(startPage) && startPage > 0 ? Math.min(startPage - 1, slides.length - 1) : 0;
+  // 截圖位置：img/ 裡有同名檔案就自動顯示
+  document.querySelectorAll('.shot[data-src]').forEach(fig => {
+    const img = new Image();
+    img.alt = fig.querySelector('span')?.textContent || '';
+    img.onload = () => { fig.prepend(img); fig.classList.add('has-img'); };
+    img.src = fig.dataset.src;
+  });
+
+  const saved = store.get(MODE_KEY);
+  setMode(saved === 'deck' || saved === 'reading' ? saved : (narrow.matches ? 'reading' : 'deck'), { revealAll: false });
+
+  // ═════ 檢查：網址後面加 ?check 會在畫面上列出有問題的頁；也可以在主控台執行 deckCheck() ═════
+  function deckCheck() {
+    const before = { index, mode };
+    if (mode !== 'deck') setMode('deck');
+    body.classList.add('checking');
+    const problems = [];
+    const seen = new Map();
+    document.querySelectorAll('[id]').forEach(el => seen.set(el.id, (seen.get(el.id) || 0) + 1));
+    seen.forEach((n, id) => { if (n > 1) problems.push({ page: 0, what: `id「${id}」重複了 ${n} 次` }); });
+    slides.forEach((slide, i) => {
+      show(i, true);
+      const add = what => problems.push({ page: i + 1, what });
+      const overY = Math.round(slide.scrollHeight - slide.clientHeight);
+      const overX = Math.round(slide.scrollWidth - slide.clientWidth);
+      if (overY > 2) add(`內容比畫面高 ${overY}px：拆成兩頁或減少文字`);
+      if (overX > 2) add(`內容比畫面寬 ${overX}px`);
+      const note = slide.querySelector('.notes');
+      if (!note || !note.textContent.trim()) add('沒有講稿');
+      if (slide.hasAttribute('data-sample')) add('還是模板的範例頁：換成課程內容或刪掉');
+      if (!slide.dataset.section) add('沒有 data-section（控制列上的段落名稱）');
+      const steps = fragments(slide).length;
+      if (steps > 8) add(`逐步出現有 ${steps} 步：太多，合併幾步或拆頁`);
+      slide.querySelectorAll('img').forEach(img => { if (img.complete && !img.naturalWidth) add(`圖片載不到：${img.getAttribute('src')}`); });
+    });
+    body.classList.remove('checking');
+    if (before.mode === 'deck') show(before.index, true);
+    else { index = before.index; setMode(before.mode); }
+    return { size: `${window.innerWidth}×${window.innerHeight}`, pages: slides.length, problems };
+  }
+  window.deckCheck = deckCheck;
+  if (new URLSearchParams(location.search).has('check')) {
+    const report = () => setTimeout(() => {
+      const result = deckCheck();
+      const box = document.createElement('div');
+      box.className = 'check-panel';
+      const head = document.createElement('b');
+      head.textContent = `檢查結果｜視窗 ${result.size}｜共 ${result.pages} 頁｜` + (result.problems.length ? `${result.problems.length} 個問題` : '沒有發現問題');
+      const list = document.createElement('ol');
+      result.problems.forEach(p => {
+        const li = document.createElement('li');
+        if (p.page) {
+          const jump = document.createElement('button');
+          jump.type = 'button';
+          jump.textContent = `第 ${p.page} 頁`;
+          jump.addEventListener('click', () => go(p.page - 1));
+          li.append(jump);
+        }
+        li.append(p.what);
+        list.append(li);
+      });
+      box.append(head, list);
+      document.body.append(box);
+    }, 400);
+    if (document.readyState === 'complete') report(); else window.addEventListener('load', report);
+  }
+}
+(() => {
+  const optional = [...document.querySelectorAll('.slide[data-optional-img]')];
+  let left = optional.length;
+  const done = () => { if (--left <= 0) startDeck(); };
+  if (!left) { startDeck(); return; }
+  optional.forEach(slide => {
+    const probe = new Image();
+    probe.onload = () => { slide.querySelector('.qr-img').src = probe.src; done(); };
+    probe.onerror = () => { slide.remove(); done(); };
+    probe.src = slide.dataset.optionalImg;
+  });
+})();
+</script>
+</body>
+</html>

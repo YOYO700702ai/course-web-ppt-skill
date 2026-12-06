@@ -1,0 +1,6 @@
+interface:
+  display_name: "教學內容 → 動態網頁簡報"
+  short_description: "把一份文字教學內容排成上課用的動態網頁簡報，含逐步出現、提示詞框、圖解、講稿與目錄"
+  default_prompt: "請使用 $build-course-web-ppt，把我給的教學內容做成上課用的動態網頁簡報。照教學內容的順序分段分頁，提示詞一個字都不要改，做完請用瀏覽器檢查有沒有內容超出畫面。"
+policy:
+  allow_implicit_invocation: true
